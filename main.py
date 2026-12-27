@@ -9,7 +9,7 @@ volatility targeting and drawdown de-risking. It is a steady compounder,
 not a lottery ticket.
 
 Safety: dry-run by default. Live mode requires BOTH --live and the
-PREDICTED_API_KEY (preferred) or CT_API_KEY environment variable. No keys are stored in this repo.
+CT_API_KEY environment variable (official name; PREDICTED_API_KEY legacy alias). No keys are stored in this repo.
 Asset purity: single US stocks only (no crypto, options, FX, ETFs).
 Every race order is tagged client_order_id = mf1.<commit8>.<n>.
 """
@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 UNIVERSE = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "JPM", "XOM", "UNH", "HD"]
-COMMIT8 = os.environ.get("STEADY_COMMIT8", "steady01")  # freeze to real commit8 hex before bind/orders
+COMMIT8 = os.environ.get("STEADY_COMMIT8", "00000000")  # placeholder: set to final pushed HEAD commit8 before any live order
 MAX_NAME_WEIGHT = 0.12        # per-stock cap
 TARGET_GROSS = 0.35           # vol-targeted gross exposure (cash earns the par floor)
 MAX_TURNOVER = 0.20           # per rebalance, fraction of equity
@@ -91,6 +91,15 @@ def plan_orders(weights: dict[str, float], positions: dict[str, float],
             "type": "limit",
             "limit_price": round(prices[sym] * (1.001 if delta_usd > 0 else 0.999), 2),
             "client_order_id": f"mf1.{COMMIT8}.{start_n + len(orders)}",
+            # Official wire payload: decimal strings, notional XOR qty.
+            "wire": {
+                "client_order_id": f"mf1.{COMMIT8}.{start_n + len(orders)}",
+                "symbol": sym, "asset_class": "stock",
+                "side": "buy" if delta_usd > 0 else "sell",
+                "notional": f"{abs(delta_usd):.2f}", "type": "limit",
+                "limit_price": f"{prices[sym] * (1.001 if delta_usd > 0 else 0.999):.2f}",
+                "time_in_force": "day",
+            },
         })
     return orders
 
@@ -198,11 +207,15 @@ def main() -> int:
     if not args.live:
         print("DRY RUN: no orders placed. Re-run with --live and the API key env var set to trade on paper.")
         return 0
-    if not (os.environ.get("PREDICTED_API_KEY") or os.environ.get("CT_API_KEY")):
+    if not (os.environ.get("CT_API_KEY") or os.environ.get("PREDICTED_API_KEY")):
         print("Refusing live mode: no API key env var set (key_ready=False).", file=sys.stderr)
         return 2
-    print("Live adapter intentionally stops here: verify the order payload against the "
-          "official predicted.gg starter for your bound agent before enabling placement.",
+    if COMMIT8 == "00000000":
+        print("Refusing live mode: STEADY_COMMIT8 not set to final pushed HEAD.", file=sys.stderr)
+        return 2
+    print("Live adapter intentionally stops here: payload fields are verified "
+          "(see runner.build_wire_payload) but placement stays with the main "
+          "account (key injection + bind ids) until it enables sending.",
           file=sys.stderr)
     return 3
 

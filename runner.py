@@ -2,7 +2,8 @@
 """Steady Vale paper-trading runner (draft v2, fail-closed).
 
 Safety properties:
-- API key is read ONLY from env PREDICTED_API_KEY (preferred) or CT_API_KEY; never printed, logged or saved.
+- API key is read ONLY from env CT_API_KEY (official predicted.gg name;
+  PREDICTED_API_KEY accepted as legacy alias); never printed, logged or saved.
   Only a key_ready boolean is ever reported.
 - Default mode is dry-run: no network calls. Dry-run receipts go to
   receipts/dry-run.jsonl, live receipts to receipts/orders.jsonl, bind
@@ -55,7 +56,7 @@ def make_label(commit8: str, n: int) -> str:
 
 def key_ready() -> bool:
     """Report presence only; never return or print the value."""
-    return bool(os.environ.get("PREDICTED_API_KEY") or os.environ.get("CT_API_KEY"))
+    return bool(os.environ.get("CT_API_KEY") or os.environ.get("PREDICTED_API_KEY"))
 
 
 def ensure_receipt_dir(receipt_dir: Path) -> Path:
@@ -78,9 +79,12 @@ def receipt_path(receipt_dir: Path, kind: str) -> Path:
     return receipt_dir / name
 
 
-def load_existing_ids(receipt_dir: Path) -> set[str]:
+def load_existing_ids(receipt_dir: Path,
+                      kinds: tuple[str, ...] = ("live", "bind")) -> set[str]:
+    """Ids already sent to the venue (live+bind). Dry-run ids are local
+    only and must not consume live label numbers."""
     ids: set[str] = set()
-    for kind in ("dry-run", "live", "bind"):
+    for kind in kinds:
         path = receipt_path(receipt_dir, kind)
         if not path.exists():
             continue
@@ -93,9 +97,10 @@ def load_existing_ids(receipt_dir: Path) -> set[str]:
     return ids
 
 
-def next_n(receipt_dir: Path, commit8: str, floor: int = 1) -> int:
+def next_n(receipt_dir: Path, commit8: str, floor: int = 1,
+           kinds: tuple[str, ...] = ("live", "bind")) -> int:
     """Auto-resume: one past the highest n already used for this commit8."""
-    used = [int(m.group(2)) for cid in load_existing_ids(receipt_dir)
+    used = [int(m.group(2)) for cid in load_existing_ids(receipt_dir, kinds)
             if (m := LABEL_RE.match(cid)) and m.group(1) == commit8]
     return max([floor] + [n + 1 for n in used])
 
@@ -118,7 +123,8 @@ def save_receipt(receipt_dir: Path, kind: str, record: dict) -> None:
         fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
         try:
             # Duplicate check inside the lock: no concurrent-append race.
-            if safe["client_order_id"] in load_existing_ids(receipt_dir):
+            scope = ("dry-run",) if kind == "dry-run" else ("live", "bind")
+            if safe["client_order_id"] in load_existing_ids(receipt_dir, scope):
                 raise ValueError(f"duplicate client_order_id {safe['client_order_id']}")
             with path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(safe, ensure_ascii=False, sort_keys=True) + "\n")
@@ -165,6 +171,42 @@ def plan_orders(commit8: str, symbols: list[str], *, side: str = "buy",
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
     return orders
+
+
+def build_wire_payload(order: dict) -> dict:
+    """Official POST /v1/orders payload (verified vs predicted.gg
+    skill.md + docs/orders, 2026-12-27): amounts/prices are decimal
+    STRINGS, exactly one of qty/notional, field is `type` (not
+    order_type), asset_class required in practice. Unknown fields are
+    refused by the venue, so this whitelist is the whole payload."""
+    payload = {
+        "client_order_id": order["client_order_id"],
+        "symbol": order["symbol"],
+        "asset_class": order.get("asset_class", "stock"),
+        "side": order["side"],
+        "type": order.get("order_type", order.get("type", "market")),
+        "time_in_force": order.get("time_in_force", "day"),
+    }
+    if payload["type"] not in ("market", "limit", "stop", "stop_limit"):
+        raise ValueError(f"bad order type {payload['type']!r}")
+    if payload["time_in_force"] not in ("day", "gtc"):
+        raise ValueError("time_in_force must be day or gtc")
+    has_qty, has_notional = "qty" in order, "notional_usd" in order or "notional" in order
+    if has_qty == has_notional:
+        raise ValueError("exactly one of qty / notional is required")
+    if has_qty:
+        payload["qty"] = str(order["qty"])
+    else:
+        payload["notional"] = f"{float(order.get('notional', order['notional_usd'])):.2f}"
+    if payload["type"] in ("limit", "stop_limit"):
+        if "limit_price" not in order:
+            raise ValueError("limit orders need limit_price")
+        payload["limit_price"] = str(order["limit_price"])
+    if payload["type"] in ("stop", "stop_limit"):
+        if "stop_price" not in order:
+            raise ValueError("stop orders need stop_price")
+        payload["stop_price"] = str(order["stop_price"])
+    return payload
 
 
 def bind_nonce(slug: str, makefun_account_id: str, agent_id: str) -> str:
@@ -234,16 +276,17 @@ def main() -> int:
               "official starter payload is verified.", file=sys.stderr)
         return 2
 
-    start = next_n(args.receipt_dir, args.commit8)
+    start = next_n(args.receipt_dir, args.commit8, kinds=("dry-run",))
     orders = plan_orders(
         args.commit8, args.symbols, side=args.side,
         notional_usd=args.notional_usd, order_type=args.order_type,
         time_in_force=args.time_in_force, start_n=start,
-        existing_ids=load_existing_ids(args.receipt_dir),
+        existing_ids=load_existing_ids(args.receipt_dir, ("dry-run",)),
     )
     print(f"key_ready={key_ready()} mode=dry-run start_n={start}")
     for order in orders:
         print(json.dumps(order, ensure_ascii=False, sort_keys=True))
+        print("wire:", json.dumps(build_wire_payload(order), sort_keys=True))
         save_receipt(args.receipt_dir, "dry-run", {**order, "mode": "dry-run"})
     return 0
 

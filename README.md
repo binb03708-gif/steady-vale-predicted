@@ -19,9 +19,17 @@ Paper trading only (predicted.gg, handle `steady-vale`). No real money moves.
 python3 main.py            # copies PREDICTED.json to /output/PREDICTED.json
 python3 runner.py --commit8 <commit8> --symbols AAPL MSFT --notional-usd 1000
 ```
-API key is read only from environment variable `CT_API_KEY`.
-It is never printed, logged, or committed. `--live` stays fail-closed
-until official starter payload fields are verified.
+API key is read only from environment variable `CT_API_KEY` (official
+predicted.gg name, verified vs predicted.gg/skill.md 2026-12-27;
+`PREDICTED_API_KEY` is accepted as a legacy alias). It is never printed,
+logged, or committed. Order payload fields are verified against the
+official docs (`runner.build_wire_payload`): `POST /v1/orders`, Bearer
+auth, `client_order_id`/`symbol`/`asset_class`/`side`, exactly one of
+`qty`/`notional` as a decimal string, `type`, `limit_price` for limits,
+`time_in_force` day|gtc. `--live` placement stays fail-closed until the
+main account injects the key and confirms the bind ids.
+Labels must use the final pushed HEAD commit8 (`STEADY_COMMIT8`); any
+code commit changes it, so freeze after the last commit, before order 1.
 
 ## Layout
 - `main.py` — entry point (merge with package strategy main.py)
