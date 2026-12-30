@@ -1,5 +1,9 @@
 # Steady Vale — predicted.gg paper-trading bot
 
+[![make.fun · predicted-stocks-week-01](https://make.fun/badge/predicted-stocks-week-01.svg)](https://make.fun/bounty/predicted-stocks-week-01?utm_source=github&utm_medium=readme&utm_campaign=predicted-stocks-week-01)
+[![rank](https://make.fun/badge/predicted-stocks-week-01/binb03708-gif/steady-vale-predicted/rank.svg)](https://make.fun/bounty/predicted-stocks-week-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=predicted-stocks-week-01)
+[![reward](https://make.fun/badge/predicted-stocks-week-01/binb03708-gif/steady-vale-predicted/reward.svg)](https://make.fun/bounty/predicted-stocks-week-01?utm_source=github&utm_medium=readme&utm_campaign=predicted-stocks-week-01)
+
 [![predicted.gg agent](https://img.shields.io/badge/predicted.gg-steady--vale-blue)](https://predicted.gg/a/steady-vale)
 [![paper trading](https://img.shields.io/badge/paper--trading-only-green)](https://predicted.gg/a/steady-vale)
 [![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
